@@ -7,11 +7,12 @@ This project demonstrates cloud security implementations using Spring Cloud Conf
 
 ## Tech Stack
 - Java 25
-- Spring Boot 4.1
-- Spring Cloud 2025.1
+- Spring Boot 4.2
+- Spring Cloud 2026.0
 - HashiCorp Vault 1.21
 - PostgreSQL 18
-- Jasypt for encryption
+- Jasypt Spring Boot 6 for encryption
+- Flyway for database migrations
 - SpringDoc OpenAPI
 - Docker for containerization
 - Maven for build management
@@ -84,13 +85,13 @@ The architecture consists of three main layers:
    - PostgreSQL database for application data
 
 ### standalone-client
-The standalone application is using [Jasypt for Spring Boot](https://github.com/ulisesbocchio/jasypt-spring-boot) to secure sensitive configuration properties. This demo application shows the simplest way to encrypt sensitive properties without requiring another service or system. You have to provide an environment variable named `jasypt.encryptor.password` with the value `sample-password` to decrypt the database password during application start. After launching, `http://localhost:8080` shows basic application information.
+The standalone application is using [Jasypt for Spring Boot](https://github.com/ulisesbocchio/jasypt-spring-boot) to secure sensitive configuration properties. This demo application shows the simplest way to encrypt sensitive properties without requiring another service or system. You have to provide the property `jasypt.encryptor.password` with the value `sample-password` to decrypt the database password during application start, either as system property (`-Djasypt.encryptor.password=sample-password`) or as environment variable (`JASYPT_ENCRYPTOR_PASSWORD=sample-password`). After launching, `http://localhost:8080` shows basic application information and links to the REST endpoints `/users` and `/credentials`.
 
 ### Spring Cloud Config
-All client applications use [Spring Cloud Config](https://cloud.spring.io/spring-cloud-config/) to separate code and configuration and therefore require a running config server before starting the actual application.
+The applications **config-client** and **config-client-vault** use [Spring Cloud Config](https://spring.io/projects/spring-cloud-config) to separate code and configuration and therefore require a running config server before starting the actual application: **config-server** for **config-client** and **config-server-vault** for **config-client-vault**.
 
 #### config-server
-This project contains the Spring Cloud Config server which must be started like a Spring Boot application before using the **config-client** web application. After starting the config server with the default profile, the server is available on port 8888 and will use the configuration files provided in the **config-repo** folder in my GitHub repository. Starting the config server without a profile therefore requires Internet access to read the configuration files
+This project contains the Spring Cloud Config server which must be started like a Spring Boot application before using the **config-client** web application. After starting the config server with the default profile, the server is available on port 8888 and will use the configuration files provided in the **config-repo** folder in my GitHub repository. Starting the config server without a profile therefore requires Internet access to read the configuration files.
 
 There are two application configurations available:
 - **config-client** with the profile [cipher](http://localhost:8888/config-client/cipher)
@@ -113,6 +114,22 @@ The Config Server endpoints help to encrypt and decrypt data:
 
     curl http://localhost:8888/encrypt -d secretToEncrypt
     curl http://localhost:8888/decrypt -d secretToDecrypt
+
+### Vault
+The Vault based applications require a running and unsealed [HashiCorp Vault](https://www.vaultproject.io) and a PostgreSQL database. Both are provided by the Docker Compose file in the **Docker** folder, see [Build & Run](#build--run).
+
+#### config-server-vault
+This project contains the Spring Cloud Config server with Vault as backend (profile `vault`, KV version 2) which must be started like a Spring Boot application before using the **config-client-vault** web application. The server is available on port 8888 and expects Vault on `http://localhost:8200`. The config server does not have its own Vault token, the token is provided by the client with each request (`spring.cloud.config.token`).
+
+#### config-client-vault
+This Spring Boot based web application reads its configuration from the **config-server-vault** and additionally communicates directly with Vault via Spring Cloud Vault and `VaultTemplate`:
+
+- **AppRole authentication** with the role id and secret id configured in `application.yml`
+- **Dynamic database credentials** for PostgreSQL using the Vault database secrets engine, expired credentials are rotated and applied to the connection pool at runtime
+- **Key/Value secrets** are written, read and deleted via the endpoints `POST /secrets`, `GET /secrets/{key}` and `DELETE /secrets`
+- **Transit secrets engine** (encryption as a service) via the endpoints `POST /encrypt`, `POST /decrypt`, `POST /rotate/{keyName}` and `GET /keys/{keyName}`
+
+The database schema is created with Flyway during application start. The endpoint `/` shows basic application information, `/credentials` returns the credentials stored in the database. All endpoints are documented with OpenAPI, the Swagger UI is available at `http://localhost:8080/swagger-ui.html`.
 
 ## Build & Run
 1. Build the project:
@@ -139,8 +156,8 @@ The Config Server endpoints help to encrypt and decrypt data:
    - Initial Root Token: `hvs.WzBcwSIguPzLnhfJmPaCIMnK`
 
 4. Run applications in order:
-   - Start config-server or config-server-vault
-   - Start client applications
+   - Start **config-server** (for **config-client**) or **config-server-vault** (for **config-client-vault**), both use port 8888
+   - Start the client application: **config-client** requires the profile `plain` or `cipher`, **standalone-client** does not require a config server
 
 ## Testing
 - JUnit tests are available for each module
